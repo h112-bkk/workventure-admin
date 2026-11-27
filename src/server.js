@@ -120,7 +120,8 @@ const server = http.createServer(async (req, res) => {
 
     // WorkAdventure Admin API routes (/api/*)
     if (pathname.startsWith('/api/')) {
-      if (!verifyWorkAdventureToken(req)) {
+      const isPublicCapabilities = req.method === 'GET' && pathname === '/api/capabilities';
+      if (!isPublicCapabilities && !verifyWorkAdventureToken(req)) {
         return sendJson(res, 401, { error: 'Invalid ADMIN_API_TOKEN' });
       }
       const handled = await handleWorkAdventureApi(req, res, pathname, query, body, sendJson);
