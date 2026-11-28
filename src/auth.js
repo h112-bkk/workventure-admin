@@ -37,8 +37,8 @@ export function ensureInitialAdmin() {
     const hash = hashPassword(config.initialAdminPassword);
     const mustChange = config.initialAdminPassword === 'ChangeMeNow#2026!' ? 1 : 0;
     db.prepare(
-      'INSERT INTO admin_accounts (username, password_hash, role, must_change_password) VALUES (?, ?, ?, ?)'
-    ).run(config.initialAdminUser, hash, 'superadmin', mustChange);
+      'INSERT INTO admin_accounts (username, password_hash, role, must_change_password, auth_provider) VALUES (?, ?, ?, ?, ?)'
+    ).run(config.initialAdminUser, hash, 'superadmin', mustChange, 'local');
     logAudit('system', 'admin.seed', config.initialAdminUser, 'Initial superadmin account created');
   }
 }
@@ -123,7 +123,8 @@ export function getSessionFromRequest(req) {
   if (!sessionId) return null;
   const db = getDb();
   const row = db.prepare(`
-    SELECT s.id, s.admin_id, s.csrf_token, s.expires_at, a.username, a.role, a.must_change_password
+    SELECT s.id, s.admin_id, s.csrf_token, s.expires_at,
+           a.username, a.role, a.must_change_password, a.email, a.avatar_url, a.auth_provider
     FROM sessions s
     JOIN admin_accounts a ON a.id = s.admin_id
     WHERE s.id = ?

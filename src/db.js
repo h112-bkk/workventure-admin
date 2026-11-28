@@ -18,6 +18,13 @@ export function getDb() {
   return db;
 }
 
+function addColumnIfMissing(db, table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
+}
+
 function initSchema(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS admin_accounts (
@@ -26,6 +33,9 @@ function initSchema(db) {
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'superadmin',
       must_change_password INTEGER NOT NULL DEFAULT 0,
+      email TEXT DEFAULT '',
+      avatar_url TEXT DEFAULT '',
+      auth_provider TEXT NOT NULL DEFAULT 'local',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       last_login_at TEXT
     );
@@ -51,6 +61,7 @@ function initSchema(db) {
       visit_card_url TEXT DEFAULT '',
       character_textures_json TEXT NOT NULL DEFAULT '[]',
       companion_texture_id TEXT DEFAULT '',
+      avatar_url TEXT DEFAULT '',
       notes TEXT DEFAULT '',
       last_ip TEXT DEFAULT '',
       last_seen_at TEXT,
@@ -59,6 +70,19 @@ function initSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 
+    CREATE TABLE IF NOT EXISTS groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'role',
+      color TEXT NOT NULL DEFAULT '#0e7c66',
+      description TEXT DEFAULT '',
+      authentik_group TEXT DEFAULT '',
+      can_edit_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS rooms (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       slug TEXT UNIQUE NOT NULL,
@@ -66,6 +90,8 @@ function initSchema(db) {
       world TEXT NOT NULL DEFAULT 'default',
       map_url TEXT NOT NULL,
       wam_url TEXT DEFAULT '',
+      description TEXT DEFAULT '',
+      preview_image TEXT DEFAULT '',
       is_start_room INTEGER NOT NULL DEFAULT 0,
       policy_type INTEGER NOT NULL DEFAULT 1,
       required_tags_json TEXT NOT NULL DEFAULT '[]',
@@ -91,6 +117,7 @@ function initSchema(db) {
       kind TEXT NOT NULL DEFAULT 'woka',
       layer TEXT NOT NULL DEFAULT 'body',
       url TEXT NOT NULL,
+      preview_url TEXT DEFAULT '',
       required_tags_json TEXT NOT NULL DEFAULT '[]',
       enabled INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -163,15 +190,26 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
   `);
 
+  // Safe migrations for existing databases
+  addColumnIfMissing(db, 'admin_accounts', 'email', "TEXT DEFAULT ''");
+  addColumnIfMissing(db, 'admin_accounts', 'avatar_url', "TEXT DEFAULT ''");
+  addColumnIfMissing(db, 'admin_accounts', 'auth_provider', "TEXT NOT NULL DEFAULT 'local'");
+  addColumnIfMissing(db, 'users', 'avatar_url', "TEXT DEFAULT ''");
+  addColumnIfMissing(db, 'rooms', 'description', "TEXT DEFAULT ''");
+  addColumnIfMissing(db, 'rooms', 'preview_image', "TEXT DEFAULT ''");
+  addColumnIfMissing(db, 'textures', 'preview_url', "TEXT DEFAULT ''");
+
   const defaultSettings = {
     workspace_name: 'WorkAdventure Virtual Office',
     default_policy_type: '1',
     allow_guest_access: 'true',
     default_enable_chat: 'true',
     default_enable_chat_upload: 'false',
+    default_enable_chat_online_list: 'true',
+    default_enable_chat_disconnected_list: 'true',
     default_can_report: 'true',
-    default_primary_color: '#6366f1',
-    default_background_color: '#0f172a',
+    default_primary_color: '#0e7c66',
+    default_background_color: '#101c1f',
     default_loading_logo: '',
     default_login_logo: '',
     contact_page: '',
@@ -180,12 +218,39 @@ function initSchema(db) {
     n8n_webhook_url: '',
     n8n_notify_reports: 'true',
     n8n_notify_bans: 'true',
-    n8n_notify_announcements: 'false'
+    n8n_notify_announcements: 'false',
+    // Authentik / OIDC defaults
+    oidc_enabled: config.oidcIssuer && config.oidcClientId ? 'true' : 'false',
+    oidc_provider_name: config.oidcProviderName || 'Authentik (Google)',
+    oidc_issuer: config.oidcIssuer || '',
+    oidc_client_id: config.oidcClientId || '',
+    oidc_client_secret: '',
+    oidc_scopes: config.oidcScopes || 'openid profile email groups',
+    oidc_admin_groups: config.oidcAdminGroups || 'authentik Admins,admin,superadmin',
+    oidc_moderator_groups: config.oidcModeratorGroups || 'moderator,editor',
+    oidc_allowed_emails: config.oidcAllowedEmails || '',
+    oidc_auto_sync_user_groups: 'true'
   };
 
   const insertSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
   for (const [k, v] of Object.entries(defaultSettings)) {
     insertSetting.run(k, v);
+  }
+
+  const groupCount = db.prepare('SELECT COUNT(*) AS cnt FROM groups').get().cnt;
+  if (groupCount === 0) {
+    const seedGroups = [
+      ['admin', 'Administrator', 'role', '#c83e3b', 'Full access to all rooms, moderation, and map editing', 'authentik Admins', 1],
+      ['editor', 'Map Editor', 'role', '#0e7c66', 'Can open and edit maps in the WorkAdventure Map Editor', 'editors', 1],
+      ['member', 'Office Member', 'group', '#2563eb', 'Standard authenticated team member', 'members', 0],
+      ['vip', 'VIP / Executive', 'tag', '#d97706', 'Access to restricted rooms and exclusive Woka textures', 'vip', 0],
+      ['guest', 'Guest', 'tag', '#64748b', 'Temporary visitor with basic room permissions', '', 0]
+    ];
+    const insertGroup = db.prepare(`
+      INSERT OR IGNORE INTO groups (slug, name, kind, color, description, authentik_group, can_edit_default)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const g of seedGroups) insertGroup.run(...g);
   }
 
   const roomCount = db.prepare('SELECT COUNT(*) AS cnt FROM rooms').get().cnt;
@@ -195,14 +260,15 @@ function initSchema(db) {
       ? 'https://' + startUrl.slice('/_/global/'.length)
       : startUrl;
     db.prepare(`
-      INSERT INTO rooms (slug, name, world, map_url, wam_url, is_start_room, policy_type, enable_chat, can_report, editable, enabled)
-      VALUES (?, ?, ?, ?, ?, 1, 1, 1, 1, 1, 1)
+      INSERT INTO rooms (slug, name, world, map_url, wam_url, description, is_start_room, policy_type, enable_chat, can_report, editable, enabled)
+      VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1, 1, 1, 1)
     `).run(
       startUrl,
       'Main Virtual Office',
       'default',
       mapUrl,
-      startUrl.startsWith('/~/') ? `https://${config.workadventureDomain}/map-storage/${startUrl.slice(3)}` : ''
+      startUrl.startsWith('/~/') ? `https://${config.workadventureDomain}/map-storage/${startUrl.slice(3)}` : '',
+      'Primary landing floor for the team.'
     );
   }
 }

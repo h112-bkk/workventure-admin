@@ -19,6 +19,8 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon'
 };
 
@@ -30,7 +32,7 @@ function applySecurityHeaders(res, isHtml = false) {
   if (isHtml) {
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; frame-src https://calendar.google.com https://cal.com https:; connect-src 'self';"
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data:; frame-src https://calendar.google.com https://cal.com https:; connect-src 'self';"
     );
   }
 }
@@ -77,9 +79,7 @@ function serveStatic(res, filePath) {
   const safePath = path.normalize(filePath).replace(/^(\.\.[/\\])+/, '');
   const fullPath = path.join(PUBLIC_DIR, safePath);
   if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('Not found');
-    return;
+    return false;
   }
   const ext = path.extname(fullPath);
   const isHtml = ext === '.html';
@@ -89,6 +89,7 @@ function serveStatic(res, filePath) {
     'Cache-Control': isHtml ? 'no-cache' : 'public, max-age=300'
   });
   fs.createReadStream(fullPath).pipe(res);
+  return true;
 }
 
 getDb();
@@ -152,13 +153,18 @@ const server = http.createServer(async (req, res) => {
 
     // Static assets & SPA fallback
     if (subPath === '/' || subPath === '/index.html') {
-      return serveStatic(res, 'index.html');
+      serveStatic(res, 'index.html');
+      return;
     }
-    if (subPath.startsWith('/assets/') || ['/styles.css', '/app.js', '/api.js', '/views-core.js', '/views-ops.js'].includes(subPath)) {
-      return serveStatic(res, subPath.replace(/^\/+/, ''));
+    const cleanAsset = subPath.replace(/^\/+/, '');
+    if (/\.(css|js|svg|png|jpg|webp|ico|json)$/i.test(cleanAsset)) {
+      if (serveStatic(res, cleanAsset)) return;
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not found');
+      return;
     }
 
-    return serveStatic(res, 'index.html');
+    serveStatic(res, 'index.html');
   } catch (err) {
     console.error('[workadventure-admin] Unhandled error:', err);
     if (!res.headersSent) {

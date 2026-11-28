@@ -3,23 +3,26 @@ import { config } from './config.js';
 import { getDb, getSettingsMap, safeJsonParse, logAudit } from './db.js';
 import { BUILTIN_WOKA_TEXTURES, BUILTIN_COMPANION_TEXTURES } from './builtin-textures.js';
 
-export async function fireWebhook(event, payload) {
+export async function fireWebhook(event, payload, forceUrl = null) {
   try {
     const settings = getSettingsMap();
-    const url = (settings.n8n_webhook_url || '').trim();
-    if (!url) return;
-    if (event === 'report.created' && settings.n8n_notify_reports !== 'true') return;
-    if (event === 'ban.created' && settings.n8n_notify_bans !== 'true') return;
-    if (event === 'announcement.created' && settings.n8n_notify_announcements !== 'true') return;
+    const url = (forceUrl || settings.n8n_webhook_url || '').trim();
+    if (!url) return { ok: false, error: 'Webhook URL is not configured' };
+    if (!forceUrl) {
+      if (event === 'report.created' && settings.n8n_notify_reports !== 'true') return { ok: false, skipped: true };
+      if (event === 'ban.created' && settings.n8n_notify_bans !== 'true') return { ok: false, skipped: true };
+      if (event === 'announcement.created' && settings.n8n_notify_announcements !== 'true') return { ok: false, skipped: true };
+    }
 
-    await fetch(url, {
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-WorkAdventure-Event': event },
       body: JSON.stringify({ event, timestamp: new Date().toISOString(), data: payload }),
-      signal: AbortSignal.timeout(5000)
+      signal: AbortSignal.timeout(6000)
     });
-  } catch {
-    // Best-effort webhook delivery
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
 }
 
@@ -114,8 +117,8 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
         tags: [],
         enableChat: settings.default_enable_chat === 'true',
         enableChatUpload: settings.default_enable_chat_upload === 'true',
-        enableChatOnlineList: true,
-        enableChatDisconnectedList: true,
+        enableChatOnlineList: settings.default_enable_chat_online_list !== 'false',
+        enableChatDisconnectedList: settings.default_enable_chat_disconnected_list !== 'false',
         canReport: settings.default_can_report === 'true',
         editable: true,
         showPoweredBy: settings.show_powered_by === 'true',
@@ -149,7 +152,7 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
       contactPage: settings.contact_page || undefined,
       metatags: {
         title: `${room.name} — ${settings.workspace_name || 'WorkAdventure'}`,
-        description: `Virtual office room: ${room.name}`
+        description: room.description || `Virtual office room: ${room.name}`
       }
     };
     return sendJson(res, 200, payload);
@@ -243,7 +246,15 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
 
     const savedTextures = user ? safeJsonParse(user.character_textures_json, []) : [];
     const effectiveTags = Array.from(new Set(userTags));
-    if (user?.can_edit && !effectiveTags.includes('editor')) {
+
+    // Check if any assigned group grants Map Editor permission by default
+    const editableGroups = db
+      .prepare('SELECT slug FROM groups WHERE can_edit_default = 1')
+      .all()
+      .map((g) => g.slug);
+    const groupGrantsEdit = effectiveTags.some((t) => editableGroups.includes(t));
+
+    if ((user?.can_edit || groupGrantsEdit) && !effectiveTags.includes('editor')) {
       effectiveTags.push('editor');
     }
 
@@ -284,7 +295,7 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
         message: a.title ? `${a.title}: ${a.message}` : a.message
       })),
       activatedInviteUser: true,
-      canEdit: Boolean(user?.can_edit || effectiveTags.includes('admin') || effectiveTags.includes('editor')),
+      canEdit: Boolean(user?.can_edit || groupGrantsEdit || effectiveTags.includes('admin') || effectiveTags.includes('editor')),
       world,
       chatID: user?.email || user?.uuid || undefined,
       userRoomToken
@@ -313,7 +324,7 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
     const rows = searchText
       ? db
           .prepare(
-            'SELECT uuid, username, email, tags_json, visit_card_url FROM users WHERE LOWER(username) LIKE ? OR LOWER(COALESCE(email, \'\')) LIKE ? ORDER BY username ASC LIMIT 100'
+            "SELECT uuid, username, email, tags_json, visit_card_url FROM users WHERE LOWER(username) LIKE ? OR LOWER(COALESCE(email, '')) LIKE ? ORDER BY username ASC LIMIT 100"
           )
           .all(`%${searchText}%`, `%${searchText}%`)
       : db.prepare('SELECT uuid, username, email, tags_json, visit_card_url FROM users ORDER BY username ASC LIMIT 100').all();
@@ -364,7 +375,7 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
     const roomUrl = String(body?.roomUrl || '');
     const info = db
       .prepare(
-        'INSERT INTO reports (reported_user_uuid, reported_by_uuid, comment, room_url, status) VALUES (?, ?, ?, ?, \'open\')'
+        "INSERT INTO reports (reported_user_uuid, reported_by_uuid, comment, room_url, status) VALUES (?, ?, ?, ?, 'open')"
       )
       .run(reportedUserUuid, reportedByUuid, comment, roomUrl);
     logAudit(reportedByUuid, 'wa.report', reportedUserUuid, comment);

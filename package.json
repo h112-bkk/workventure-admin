@@ -1,12 +1,12 @@
 {
   "name": "workadventure-admin",
-  "version": "1.0.0",
-  "description": "Self-hosted, zero-dependency Admin API & Dashboard for WorkAdventure",
+  "version": "2.0.0",
+  "description": "Self-hosted, zero-dependency Admin API & Dashboard for WorkAdventure with Authentik OIDC",
   "type": "module",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "check": "node --check src/config.js && node --check src/db.js && node --check src/auth.js && node --check src/wa-api.js && node --check src/admin-api.js && node --check src/server.js"
+    "check": "node --check src/config.js && node --check src/db.js && node --check src/auth.js && node --check src/oidc.js && node --check src/wa-api.js && node --check src/admin-api.js && node --check src/server.js"
   },
   "engines": {
     "node": ">=22.5.0"

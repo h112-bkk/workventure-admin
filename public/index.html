@@ -3,83 +3,176 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WorkAdventure Admin Portal</title>
+  <title>WorkAdventure Studio Admin</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div id="toast-container" class="toast-container"></div>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- Login View -->
-  <section id="login-view" class="login-wrapper hidden">
-    <div class="login-card">
-      <div class="brand-row">
-        <div class="brand-badge">WA</div>
-        <div>
-          <h1>WorkAdventure Admin</h1>
-          <p class="muted">Virtual Office Control Center</p>
+  <section id="login-view" class="login-shell hidden">
+    <div class="login-frame">
+      <div class="login-showcase" id="login-showcase">
+        <div class="showcase-top">
+          <div class="brand-mark" id="login-brand-mark">WA</div>
+          <span class="pill pill-subtle" id="login-domain-pill">Virtual Office</span>
+        </div>
+        <div class="showcase-body">
+          <h1 id="login-workspace-title">WorkAdventure Virtual Office</h1>
+          <p class="showcase-sub">Manage rooms, floor plans, Woka avatars, access groups, and Authentik SSO from one control studio.</p>
+        </div>
+        <div class="showcase-preview">
+          <div class="mini-floor-grid">
+            <span class="floor-room floor-room-a">Main Floor</span>
+            <span class="floor-room floor-room-b">Meeting Hub</span>
+            <span class="floor-room floor-room-c">Lounge</span>
+            <span class="floor-room floor-room-d">Studio</span>
+          </div>
         </div>
       </div>
-      <form id="login-form" class="form-stack">
-        <label>
-          <span>Username</span>
-          <input type="text" id="login-username" autocomplete="username" required />
-        </label>
-        <label>
-          <span>Password</span>
-          <input type="password" id="login-password" autocomplete="current-password" required />
-        </label>
+
+      <div class="login-panel">
+        <div class="login-panel-head">
+          <h2>Sign in</h2>
+          <p class="muted">Access the administration console</p>
+        </div>
+
         <div id="login-error" class="alert-error hidden"></div>
-        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
-      </form>
+
+        <div id="oidc-login-block" class="oidc-block hidden">
+          <a id="oidc-login-btn" class="btn btn-sso btn-full" href="auth/oidc/login">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3h3.89c2.28-2.1 3.53-5.19 3.53-8.87z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.89-3c-1.08.72-2.46 1.15-4.05 1.15-3.12 0-5.76-2.11-6.7-4.95H1.28v3.1A12 12 0 0 0 12 24z"/>
+              <path fill="#FBBC05" d="M5.3 14.3A7.2 7.2 0 0 1 4.92 12c0-.8.14-1.57.38-2.3V6.6H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.4l4.02-3.1z"/>
+              <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.6l4.02 3.1C6.24 6.86 8.88 4.75 12 4.75z"/>
+            </svg>
+            <span id="oidc-provider-label">Continue with Authentik (Google)</span>
+          </a>
+          <div class="divider-or"><span>or use local admin account</span></div>
+        </div>
+
+        <form id="login-form" class="form-stack">
+          <label>
+            <span>Username or email</span>
+            <input type="text" id="login-username" autocomplete="username" placeholder="admin" required />
+          </label>
+          <label>
+            <span>Password</span>
+            <input type="password" id="login-password" autocomplete="current-password" required />
+          </label>
+          <button type="submit" class="btn btn-primary btn-full" id="login-submit-btn">Sign in</button>
+        </form>
+      </div>
     </div>
   </section>
 
   <!-- App Shell -->
   <div id="app-shell" class="app-shell hidden">
-    <aside class="sidebar">
+    <div id="mobile-overlay" class="mobile-overlay hidden"></div>
+
+    <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
-        <div class="brand-badge">WA</div>
-        <div>
+        <div class="brand-mark brand-mark-sm">WA</div>
+        <div class="sidebar-brand-text">
           <strong id="sidebar-workspace">WorkAdventure</strong>
-          <div class="muted small" id="sidebar-domain">Admin Portal</div>
+          <div class="muted small truncate" id="sidebar-domain">Admin Studio</div>
         </div>
       </div>
-      <nav class="nav-list" id="nav-list">
-        <button class="nav-item active" data-tab="overview">Overview</button>
-        <button class="nav-item" data-tab="users">Users &amp; Roles</button>
-        <button class="nav-item" data-tab="rooms">Rooms &amp; Maps</button>
-        <button class="nav-item" data-tab="textures">Woka &amp; Textures</button>
-        <button class="nav-item" data-tab="announcements">Announcements</button>
-        <button class="nav-item" data-tab="moderation">Moderation</button>
-        <button class="nav-item" data-tab="calendar">Calendar &amp; n8n</button>
-        <button class="nav-item" data-tab="settings">Settings &amp; Security</button>
+
+      <nav class="nav-list" id="nav-list" aria-label="Main navigation">
+        <div class="nav-group-label">Workspace</div>
+        <button class="nav-item active" data-tab="overview">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>Overview</span>
+        </button>
+
+        <div class="nav-group-label">People &amp; access</div>
+        <button class="nav-item" data-tab="users">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Users</span>
+        </button>
+        <button class="nav-item" data-tab="groups">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z"/><path d="M9 12l2 2 4-4"/></svg>
+          <span>Groups, Roles &amp; Tags</span>
+        </button>
+
+        <div class="nav-group-label">World &amp; assets</div>
+        <button class="nav-item" data-tab="rooms">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+          <span>Rooms &amp; Maps</span>
+        </button>
+        <button class="nav-item" data-tab="textures">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/><path d="M18 8h3m-1.5-1.5v3"/></svg>
+          <span>Woka &amp; Textures</span>
+        </button>
+
+        <div class="nav-group-label">Operations</div>
+        <button class="nav-item" data-tab="announcements">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11l18-5v12L3 13v-2z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+          <span>Announcements</span>
+        </button>
+        <button class="nav-item" data-tab="moderation">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/></svg>
+          <span>Moderation</span>
+        </button>
+        <button class="nav-item" data-tab="calendar">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span>Calendar &amp; n8n</span>
+        </button>
+
+        <div class="nav-group-label">System</div>
+        <button class="nav-item" data-tab="settings">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings &amp; SSO</span>
+        </button>
       </nav>
+
       <div class="sidebar-footer">
-        <div class="user-chip">
-          <span id="current-admin-name">admin</span>
-          <span class="badge badge-info" id="current-admin-role">superadmin</span>
+        <div class="admin-profile-row">
+          <div class="admin-avatar" id="current-admin-avatar">A</div>
+          <div class="admin-meta">
+            <div class="admin-name truncate" id="current-admin-name">admin</div>
+            <div class="admin-sub">
+              <span class="pill pill-accent" id="current-admin-role">superadmin</span>
+              <span class="pill pill-subtle hidden" id="current-admin-sso">SSO</span>
+            </div>
+          </div>
         </div>
         <div class="footer-actions">
-          <button id="theme-toggle-btn" class="btn btn-ghost btn-sm" type="button">Theme</button>
-          <button id="logout-btn" class="btn btn-ghost btn-sm" type="button">Sign Out</button>
+          <button id="theme-toggle-btn" class="btn btn-ghost btn-sm" type="button">Dark mode</button>
+          <button id="logout-btn" class="btn btn-ghost btn-sm" type="button">Sign out</button>
         </div>
       </div>
     </aside>
 
-    <main class="main-content">
-      <div id="password-warning" class="banner-warn hidden">
-        Default admin password is active. Change it immediately in <strong>Settings &amp; Security</strong>.
-      </div>
-      <div id="tab-content"></div>
-    </main>
+    <div class="workspace-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobile-menu-btn" class="btn btn-ghost btn-sm mobile-only" type="button" aria-label="Open menu">Menu</button>
+          <span class="topbar-title" id="topbar-title">Overview</span>
+        </div>
+        <div class="topbar-right">
+          <span class="status-dot-pill" id="topbar-sso-pill">Authentik SSO</span>
+          <a id="topbar-open-office" class="btn btn-ghost btn-sm" href="#" target="_blank" rel="noopener">Open Virtual Office</a>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <div id="password-warning" class="banner-warn hidden">
+          Default local password is still active. Change it in <strong>Settings &amp; SSO</strong> or switch to Authentik sign-in.
+        </div>
+        <div id="tab-content"></div>
+      </main>
+    </div>
   </div>
 
   <!-- Reusable Modal -->
-  <div id="modal-backdrop" class="modal-backdrop hidden">
-    <div class="modal-card">
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" id="modal-card">
       <div class="modal-header">
         <h3 id="modal-title">Modal</h3>
-        <button id="modal-close" class="btn btn-ghost btn-sm" type="button">&times;</button>
+        <button id="modal-close" class="btn btn-ghost btn-sm" type="button" aria-label="Close">Close</button>
       </div>
       <div id="modal-body"></div>
     </div>
