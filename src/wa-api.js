@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { getDb, getSettingsMap, safeJsonParse, logAudit } from './db.js';
+import { BUILTIN_WOKA_TEXTURES, BUILTIN_COMPANION_TEXTURES } from './builtin-textures.js';
 
 export async function fireWebhook(event, payload) {
   try {
@@ -251,19 +252,21 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
       .update(`${user?.uuid || userIdentifier}:${world}`)
       .digest('hex');
 
-    const resolveCustomTexture = (id) => {
+    const resolveTexture = (id, builtinMap) => {
       if (!id || typeof id !== 'string') return null;
       const row = db.prepare('SELECT texture_id, url FROM textures WHERE texture_id = ? AND enabled = 1').get(id);
-      return row ? { id: row.texture_id, url: row.url } : null;
+      if (row) return { id: row.texture_id, url: row.url };
+      if (builtinMap && builtinMap[id]) return { id, url: builtinMap[id] };
+      return null;
     };
 
     const rawCharIds = savedTextures.length > 0 ? savedTextures : characterTextureIds;
     const resolvedCharTextures = rawCharIds
-      .map((item) => (typeof item === 'object' && item?.id && item?.url ? item : resolveCustomTexture(item)))
+      .map((item) => (typeof item === 'object' && item?.id && item?.url ? item : resolveTexture(item, BUILTIN_WOKA_TEXTURES)))
       .filter(Boolean);
 
     const rawCompId = user?.companion_texture_id || companionTextureId || '';
-    const resolvedCompanion = resolveCustomTexture(rawCompId);
+    const resolvedCompanion = resolveTexture(rawCompId, BUILTIN_COMPANION_TEXTURES);
 
     return sendJson(res, 200, {
       status: 'ok',
