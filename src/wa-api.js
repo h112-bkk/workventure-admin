@@ -246,6 +246,20 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
       .update(`${user?.uuid || userIdentifier}:${world}`)
       .digest('hex');
 
+    const resolveCustomTexture = (id) => {
+      if (!id || typeof id !== 'string') return null;
+      const row = db.prepare('SELECT texture_id, url FROM textures WHERE texture_id = ? AND enabled = 1').get(id);
+      return row ? { id: row.texture_id, url: row.url } : null;
+    };
+
+    const rawCharIds = savedTextures.length > 0 ? savedTextures : characterTextureIds;
+    const resolvedCharTextures = rawCharIds
+      .map((item) => (typeof item === 'object' && item?.id && item?.url ? item : resolveCustomTexture(item)))
+      .filter(Boolean);
+
+    const rawCompId = user?.companion_texture_id || companionTextureId || '';
+    const resolvedCompanion = resolveCustomTexture(rawCompId);
+
     return sendJson(res, 200, {
       status: 'ok',
       email: user?.email || (isEmail ? userIdentifier : null),
@@ -254,9 +268,9 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
       tags: effectiveTags,
       visitCardUrl: user?.visit_card_url || null,
       isCharacterTexturesValid: true,
-      characterTextures: savedTextures.length > 0 ? savedTextures : characterTextureIds,
+      characterTextures: resolvedCharTextures,
       isCompanionTextureValid: true,
-      companionTexture: user?.companion_texture_id || companionTextureId || null,
+      companionTexture: resolvedCompanion,
       messages: announcements.map((a) => ({
         type: a.type || 'ban_banner',
         message: a.title ? `${a.title}: ${a.message}` : a.message
