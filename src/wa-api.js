@@ -82,13 +82,18 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
 
   // 1. Capabilities
   if (req.method === 'GET' && pathname === '/api/capabilities') {
-    return sendJson(res, 200, {
-      'api/woka/list': 'v1',
+    const customTexCount = db.prepare('SELECT COUNT(*) AS c FROM textures WHERE enabled = 1').get().c;
+    const caps = {
       'api/save-name': 'v1',
       'api/save-textures': 'v1',
+      'api/save-companion-texture': 'v1',
       'api/chat/members': 'v1',
       'api/members': 'v1'
-    });
+    };
+    if (customTexCount > 0) {
+      caps['api/woka/list'] = 'v1';
+    }
+    return sendJson(res, 200, caps);
   }
 
   // 2. Map resolution
@@ -270,7 +275,7 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
       isCharacterTexturesValid: true,
       characterTextures: resolvedCharTextures,
       isCompanionTextureValid: true,
-      companionTexture: resolvedCompanion,
+      companionTexture: resolvedCompanion || undefined,
       messages: announcements.map((a) => ({
         type: a.type || 'ban_banner',
         message: a.title ? `${a.title}: ${a.message}` : a.message
@@ -400,6 +405,19 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
         "UPDATE users SET character_textures_json = ?, updated_at = datetime('now') WHERE uuid = ? OR LOWER(email) = LOWER(?)"
       ).run(JSON.stringify(textures), userIdentifier, userIdentifier);
     }
+    return sendJson(res, 200, { status: 'ok' });
+  }
+
+  // 9b. Save user Companion texture
+  if (req.method === 'POST' && pathname === '/api/save-companion-texture') {
+    const userIdentifier = String(body?.userIdentifier || '');
+    const textureId = body?.texture ? String(body.texture) : (body?.companionTextureId ? String(body.companionTextureId) : '');
+    if (!userIdentifier) {
+      return sendJson(res, 400, { error: 'userIdentifier is required' });
+    }
+    db.prepare(
+      "UPDATE users SET companion_texture_id = ?, updated_at = datetime('now') WHERE uuid = ? OR LOWER(email) = LOWER(?)"
+    ).run(textureId, userIdentifier, userIdentifier);
     return sendJson(res, 200, { status: 'ok' });
   }
 
