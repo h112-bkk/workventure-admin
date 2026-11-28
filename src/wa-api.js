@@ -375,7 +375,7 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
     return sendJson(res, 200, { status: 'ok', id: Number(info.lastInsertRowid) });
   }
 
-  // 8. Save user display name
+  // 8. Save user display name (WorkAdventure expects HTTP 204)
   if (req.method === 'POST' && pathname === '/api/save-name') {
     const userIdentifier = String(body?.userIdentifier || '');
     const name = String(body?.name || '').trim().slice(0, 64);
@@ -385,10 +385,12 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
     db.prepare(
       "UPDATE users SET username = ?, updated_at = datetime('now') WHERE uuid = ? OR LOWER(email) = LOWER(?)"
     ).run(name, userIdentifier, userIdentifier);
-    return sendJson(res, 200, { status: 'ok' });
+    res.writeHead(204);
+    res.end();
+    return true;
   }
 
-  // 9. Save user Woka & Companion textures
+  // 9. Save user Woka & Companion textures (WorkAdventure expects HTTP 204)
   if (req.method === 'POST' && pathname === '/api/save-textures') {
     const userIdentifier = String(body?.userIdentifier || '');
     const textures = Array.isArray(body?.textures) ? body.textures : [];
@@ -405,10 +407,12 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
         "UPDATE users SET character_textures_json = ?, updated_at = datetime('now') WHERE uuid = ? OR LOWER(email) = LOWER(?)"
       ).run(JSON.stringify(textures), userIdentifier, userIdentifier);
     }
-    return sendJson(res, 200, { status: 'ok' });
+    res.writeHead(204);
+    res.end();
+    return true;
   }
 
-  // 9b. Save user Companion texture
+  // 9b. Save user Companion texture (WorkAdventure expects HTTP 204)
   if (req.method === 'POST' && pathname === '/api/save-companion-texture') {
     const userIdentifier = String(body?.userIdentifier || '');
     const textureId = body?.texture ? String(body.texture) : (body?.companionTextureId ? String(body.companionTextureId) : '');
@@ -418,7 +422,9 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
     db.prepare(
       "UPDATE users SET companion_texture_id = ?, updated_at = datetime('now') WHERE uuid = ? OR LOWER(email) = LOWER(?)"
     ).run(textureId, userIdentifier, userIdentifier);
-    return sendJson(res, 200, { status: 'ok' });
+    res.writeHead(204);
+    res.end();
+    return true;
   }
 
   // 10. Custom Woka & Companion textures catalog (tag-gated)
