@@ -163,8 +163,13 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
     const userIdentifier = query.get('userIdentifier') || '';
     const playUri = query.get('playUri') || '';
     const ipAddress = query.get('ipAddress') || '';
-    const characterTextureIds = query.getAll('characterTextureIds');
-    const companionTextureId = query.get('companionTextureId') || '';
+    const characterTextureIds = Array.from(
+      new Set([
+        ...query.getAll('characterTextureIds'),
+        ...query.getAll('characterTextureIds[]')
+      ].map((s) => String(s).trim()).filter(Boolean))
+    );
+    const companionTextureId = (query.get('companionTextureId') || '').trim();
 
     const isEmail = userIdentifier.includes('@');
     let user = null;
@@ -271,13 +276,26 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
       return null;
     };
 
-    const rawCharIds = savedTextures.length > 0 ? savedTextures : characterTextureIds;
+    const rawCharIds = characterTextureIds.length > 0 ? characterTextureIds : savedTextures;
     const resolvedCharTextures = rawCharIds
       .map((item) => (typeof item === 'object' && item?.id && item?.url ? item : resolveTexture(item, BUILTIN_WOKA_TEXTURES)))
       .filter(Boolean);
 
-    const rawCompId = user?.companion_texture_id || companionTextureId || '';
+    if (user && characterTextureIds.length > 0 && resolvedCharTextures.length > 0) {
+      db.prepare("UPDATE users SET character_textures_json = ?, updated_at = datetime('now') WHERE id = ?").run(
+        JSON.stringify(characterTextureIds),
+        user.id
+      );
+    }
+
+    const rawCompId = companionTextureId || user?.companion_texture_id || '';
     const resolvedCompanion = resolveTexture(rawCompId, BUILTIN_COMPANION_TEXTURES);
+    if (user && companionTextureId && resolvedCompanion) {
+      db.prepare("UPDATE users SET companion_texture_id = ?, updated_at = datetime('now') WHERE id = ?").run(
+        companionTextureId,
+        user.id
+      );
+    }
 
     return sendJson(res, 200, {
       status: 'ok',
@@ -391,14 +409,22 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
 
   // 8. Save user display name (WorkAdventure expects HTTP 204)
   if (req.method === 'POST' && pathname === '/api/save-name') {
-    const userIdentifier = String(body?.userIdentifier || '');
+    const userIdentifier = String(body?.userIdentifier || '').trim();
     const name = String(body?.name || '').trim().slice(0, 64);
     if (!userIdentifier || !name) {
       return sendJson(res, 400, { error: 'userIdentifier and name are required' });
     }
-    db.prepare(
-      "UPDATE users SET username = ?, updated_at = datetime('now') WHERE uuid = ? OR LOWER(email) = LOWER(?)"
-    ).run(name, userIdentifier, userIdentifier);
+    const existing = db
+      .prepare('SELECT id FROM users WHERE uuid = ? OR LOWER(email) = LOWER(?)')
+      .get(userIdentifier, userIdentifier);
+    if (existing) {
+      db.prepare("UPDATE users SET username = ?, updated_at = datetime('now') WHERE id = ?").run(name, existing.id);
+    } else {
+      const isEmail = userIdentifier.includes('@');
+      db.prepare(
+        "INSERT OR IGNORE INTO users (uuid, email, username, tags_json) VALUES (?, ?, ?, '[\"member\"]')"
+      ).run(isEmail ? crypto.randomUUID() : userIdentifier, isEmail ? userIdentifier : null, name);
+    }
     res.writeHead(204);
     res.end();
     return true;
@@ -406,20 +432,36 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
 
   // 9. Save user Woka & Companion textures (WorkAdventure expects HTTP 204)
   if (req.method === 'POST' && pathname === '/api/save-textures') {
-    const userIdentifier = String(body?.userIdentifier || '');
-    const textures = Array.isArray(body?.textures) ? body.textures : [];
-    const companion = body?.companionTextureId ? String(body.companionTextureId) : null;
+    const userIdentifier = String(body?.userIdentifier || '').trim();
+    const rawTextures = body?.textures ?? body?.textureIds ?? body?.characterTextureIds ?? [];
+    const textures = Array.isArray(rawTextures) ? rawTextures : [];
+    const companion = body?.companionTextureId !== undefined ? String(body.companionTextureId || '') : null;
     if (!userIdentifier) {
       return sendJson(res, 400, { error: 'userIdentifier is required' });
     }
-    if (companion !== null) {
+    let existing = db
+      .prepare('SELECT id FROM users WHERE uuid = ? OR LOWER(email) = LOWER(?)')
+      .get(userIdentifier, userIdentifier);
+    if (!existing) {
+      const isEmail = userIdentifier.includes('@');
+      const defaultName = isEmail ? userIdentifier.split('@')[0] : `Guest-${userIdentifier.slice(0, 6)}`;
       db.prepare(
-        "UPDATE users SET character_textures_json = ?, companion_texture_id = ?, updated_at = datetime('now') WHERE uuid = ? OR LOWER(email) = LOWER(?)"
-      ).run(JSON.stringify(textures), companion, userIdentifier, userIdentifier);
-    } else {
-      db.prepare(
-        "UPDATE users SET character_textures_json = ?, updated_at = datetime('now') WHERE uuid = ? OR LOWER(email) = LOWER(?)"
-      ).run(JSON.stringify(textures), userIdentifier, userIdentifier);
+        "INSERT OR IGNORE INTO users (uuid, email, username, tags_json) VALUES (?, ?, ?, '[\"member\"]')"
+      ).run(isEmail ? crypto.randomUUID() : userIdentifier, isEmail ? userIdentifier : null, defaultName);
+      existing = db
+        .prepare('SELECT id FROM users WHERE uuid = ? OR LOWER(email) = LOWER(?)')
+        .get(userIdentifier, userIdentifier);
+    }
+    if (existing) {
+      if (companion !== null) {
+        db.prepare(
+          "UPDATE users SET character_textures_json = ?, companion_texture_id = ?, updated_at = datetime('now') WHERE id = ?"
+        ).run(JSON.stringify(textures), companion, existing.id);
+      } else {
+        db.prepare(
+          "UPDATE users SET character_textures_json = ?, updated_at = datetime('now') WHERE id = ?"
+        ).run(JSON.stringify(textures), existing.id);
+      }
     }
     res.writeHead(204);
     res.end();
@@ -428,14 +470,29 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
 
   // 9b. Save user Companion texture (WorkAdventure expects HTTP 204)
   if (req.method === 'POST' && pathname === '/api/save-companion-texture') {
-    const userIdentifier = String(body?.userIdentifier || '');
+    const userIdentifier = String(body?.userIdentifier || '').trim();
     const textureId = body?.texture ? String(body.texture) : (body?.companionTextureId ? String(body.companionTextureId) : '');
     if (!userIdentifier) {
       return sendJson(res, 400, { error: 'userIdentifier is required' });
     }
-    db.prepare(
-      "UPDATE users SET companion_texture_id = ?, updated_at = datetime('now') WHERE uuid = ? OR LOWER(email) = LOWER(?)"
-    ).run(textureId, userIdentifier, userIdentifier);
+    let existing = db
+      .prepare('SELECT id FROM users WHERE uuid = ? OR LOWER(email) = LOWER(?)')
+      .get(userIdentifier, userIdentifier);
+    if (!existing) {
+      const isEmail = userIdentifier.includes('@');
+      const defaultName = isEmail ? userIdentifier.split('@')[0] : `Guest-${userIdentifier.slice(0, 6)}`;
+      db.prepare(
+        "INSERT OR IGNORE INTO users (uuid, email, username, tags_json) VALUES (?, ?, ?, '[\"member\"]')"
+      ).run(isEmail ? crypto.randomUUID() : userIdentifier, isEmail ? userIdentifier : null, defaultName);
+      existing = db
+        .prepare('SELECT id FROM users WHERE uuid = ? OR LOWER(email) = LOWER(?)')
+        .get(userIdentifier, userIdentifier);
+    }
+    if (existing) {
+      db.prepare(
+        "UPDATE users SET companion_texture_id = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(textureId, existing.id);
+    }
     res.writeHead(204);
     res.end();
     return true;
