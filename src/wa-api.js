@@ -32,20 +32,34 @@ function extractRoomSlug(playUri) {
     const u = new URL(playUri);
     return u.pathname || config.defaultStartRoom;
   } catch {
-    return String(playUri);
+    return String(playUri).split('#')[0].split('?')[0];
   }
 }
 
 function findRoomForPlayUri(db, playUri) {
   const slug = extractRoomSlug(playUri);
-  let room = db.prepare('SELECT * FROM rooms WHERE slug = ? AND enabled = 1').get(slug);
-  if (!room && slug === '/') {
+  const normalized = slug.startsWith('/') ? slug : '/' + slug;
+  const noSlash = normalized.replace(/^\/+/, '');
+
+  // 1. Exact slug match (with or without leading slash)
+  let room = db
+    .prepare('SELECT * FROM rooms WHERE (slug = ? OR slug = ?) AND enabled = 1')
+    .get(normalized, noSlash);
+
+  // 2. Root path -> start room
+  if (!room && (normalized === '/' || normalized === '')) {
     room = db.prepare('SELECT * FROM rooms WHERE is_start_room = 1 AND enabled = 1').get();
   }
-  if (!room) {
-    room = db.prepare('SELECT * FROM rooms WHERE is_start_room = 1 AND enabled = 1').get();
+
+  // 3. Match by map_url suffix (e.g. /conference.tmj matching a room whose map_url ends with /conference.tmj)
+  if (!room && noSlash) {
+    room = db
+      .prepare('SELECT * FROM rooms WHERE enabled = 1 AND (map_url LIKE ? OR wam_url LIKE ?) LIMIT 1')
+      .get(`%/${noSlash}`, `%/${noSlash}`);
   }
-  return { room, slug };
+
+  const startRoom = db.prepare('SELECT * FROM rooms WHERE is_start_room = 1 AND enabled = 1').get();
+  return { room, startRoom, slug: normalized };
 }
 
 function findActiveBan(db, { uuid, email, ip }) {
@@ -103,15 +117,31 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
   // 2. Map resolution
   if (req.method === 'GET' && pathname === '/api/map') {
     const playUri = query.get('playUri') || '';
-    const { room, slug } = findRoomForPlayUri(db, playUri);
+    const { room, startRoom, slug } = findRoomForPlayUri(db, playUri);
 
     if (!room) {
-      const fallbackMapUrl = slug.startsWith('/_/global/')
-        ? 'https://' + slug.slice('/_/global/'.length)
-        : `https://${config.workadventureDomain}${slug}`;
+      let fallbackMapUrl;
+      let fallbackWamUrl;
+      if (slug.startsWith('/_/global/')) {
+        fallbackMapUrl = 'https://' + slug.slice('/_/global/'.length);
+      } else if (slug.startsWith('/~/')) {
+        fallbackWamUrl = `https://${config.workadventureDomain}/map-storage/${slug.slice(3)}`;
+      } else if (/\.(tmj|json)$/i.test(slug) && startRoom?.map_url) {
+        // Resolve relative sibling map (e.g. /conference.tmj) against the start room's map_url directory
+        try {
+          fallbackMapUrl = new URL(slug.replace(/^\/+/, ''), startRoom.map_url).toString();
+        } catch {
+          fallbackMapUrl = `https://${config.workadventureDomain}${slug}`;
+        }
+      } else if (startRoom?.map_url) {
+        fallbackMapUrl = startRoom.map_url;
+      } else {
+        fallbackMapUrl = `https://${config.workadventureDomain}${slug}`;
+      }
       return sendJson(res, 200, {
         mapUrl: fallbackMapUrl,
-        group: 'default',
+        wamUrl: fallbackWamUrl || undefined,
+        group: startRoom?.world || 'default',
         authenticationMandatory: settings.allow_guest_access !== 'true',
         policy_type: Number(settings.default_policy_type || 1),
         tags: [],
@@ -297,10 +327,15 @@ export async function handleWorkAdventureApi(req, res, pathname, query, body, se
       );
     }
 
+    const isAutoPlaceholderName = !user?.username || /^(User|Guest)-[a-f0-9]{6}$/i.test(user.username);
+    const resolvedUsername = isAutoPlaceholderName
+      ? (isEmail ? userIdentifier.split('@')[0] : null)
+      : user.username;
+
     return sendJson(res, 200, {
       status: 'ok',
       email: user?.email || (isEmail ? userIdentifier : null),
-      username: user?.username || (isEmail ? userIdentifier.split('@')[0] : 'Guest'),
+      username: resolvedUsername,
       userUuid: user?.uuid || userIdentifier || crypto.randomUUID(),
       tags: effectiveTags,
       visitCardUrl: user?.visit_card_url || null,
